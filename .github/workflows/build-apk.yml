@@ -1,0 +1,57 @@
+name: Build Winamp Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Unzip Project (if uploaded as ZIP) & Build Debug APK
+        run: |
+          set -e
+          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: File ZIP atau settings.gradle.kts tidak ditemukan!"
+              ls -la
+              exit 1
+            fi
+            echo "Mengekstrak $ZIP_FILE ..."
+            mkdir -p _build_src
+            unzip -o "$ZIP_FILE" -d _build_src
+          fi
+
+          SETTINGS=$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle.kts tetap tidak ditemukan setelah ekstrak!"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Build di folder: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winamp-MP3-Player-Debug-APK
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
+          if-no-files-found: error
