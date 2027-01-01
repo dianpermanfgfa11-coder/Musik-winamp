@@ -24,7 +24,13 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Unzip Project (if uploaded as ZIP) & Build Debug APK
+      - name: Unzip Project (if uploaded as ZIP) & Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_SIGNING_SHA256: ${{ secrets.EXPECTED_SIGNING_SHA256 }}
         run: |
           set -e
           if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then
@@ -47,9 +53,39 @@ jobs:
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "Build di folder: $PROJECT_DIR"
           cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK Artifact
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Signing release APK dengan GitHub Secrets..."
+            KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            export KEYSTORE_FILE="$KEYSTORE_PATH"
+            if [ -z "$EXPECTED_SIGNING_SHA256" ]; then
+              SIG_SHA=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" \
+                | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//i' | tr -d ': ' | tr '[:lower:]' '[:upper:]')
+              if [ -n "$SIG_SHA" ]; then
+                export EXPECTED_SIGNING_SHA256="$SIG_SHA"
+                echo "Kunci verifikasi tanda tangan SHA-256 diaktifkan otomatis untuk release APK."
+              fi
+            fi
+            gradle assembleRelease --no-daemon --stacktrace
+            echo "BUILD_TYPE=release" >> "$GITHUB_ENV"
+            rm -f "$KEYSTORE_PATH"
+          else
+            echo "GitHub Secrets signing belum lengkap; build APK debug."
+            gradle assembleDebug --no-daemon --stacktrace
+            echo "BUILD_TYPE=debug" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload Release APK Artifact
+        if: env.BUILD_TYPE == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winamp-MP3-Player-Release-APK
+          path: "**/app/build/outputs/apk/release/app-release.apk"
+          if-no-files-found: error
+
+      - name: Upload Debug APK Artifact
+        if: env.BUILD_TYPE == 'debug'
         uses: actions/upload-artifact@v4
         with:
           name: Winamp-MP3-Player-Debug-APK
